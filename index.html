@@ -29,39 +29,43 @@
 <div id="panel">
   <button id="toggle">Show / hide controls</button>
   <h1>Sitting Wave Railing</h1>
-  <p>Drag to rotate, scroll or pinch to zoom, right-drag to pan.</p>
+  <p>Two seating railings along a walkway. Drag to rotate, scroll or pinch to zoom, right-drag to pan.</p>
   <div id="body">
     <div id="sliders"></div>
     <div class="row"><button id="play">▶ Play wave</button><button id="reset">Reset</button></div>
-    <div class="row"><button id="overview">Overview</button><button id="close">Close-up</button></div>
+    <div class="row"><button id="overview">Overview</button><button id="close">Walk-in view</button></div>
     <div id="info"></div>
   </div>
 </div>
 
 <script id="core">
 // ---------- geometry (millimetres, Z up) ----------
-const CV = [[-55.9,-6.0],[88.2,1394.6],[1363.8,1890.5],[12170.4,-967.8],[23289.5,17644.7],[41089.9,9323.5]];
-const KNOTS = [0,0,0,0,42.24,135.13,778.95,778.95,778.95,778.95];
+// the two guide curves from the Rhino file, one along each side of the walkway
+const CURVES = [
+  {degree:2, cv:[[12170.423,7926.696],[23289.464,17644.742],[41089.906,9323.482]],
+   knots:[0,0,778.953,778.953]},
+  {degree:3, cv:[[44359.24,16317.085],[44025.653,16473.029],[43524.645,16702.061],[42854.449,16997.698],[42353.89,17213.133],[41854.017,17422.856],[41354.806,17626.841],[40856.229,17825.06],[40193.891,18081.001],[39367.313,18386.506],[38375.123,18730.438],[37384.894,19050.497],[36396.465,19346.359],[35409.697,19617.669],[34424.474,19864.042],[33440.718,20085.067],[32458.384,20280.303],[31477.476,20449.284],[30498.047,20591.524],[29520.208,20706.517],[28655.143,20783.824],[27953.952,20829.705],[27416.435,20855.771],[26930.553,20872.142],[26445.315,20881.229],[25960.775,20882.969],[25476.991,20877.3],[24994.028,20864.164],[24511.953,20843.502],[24030.84,20815.261],[23550.768,20779.387],[23071.821,20735.833],[22594.087,20684.552],[22117.658,20625.504],[21642.631,20558.652],[21169.107,20483.964],[20697.189,20401.413],[20226.987,20310.976],[19758.609,20212.637],[19292.17,20106.385],[18827.783,19992.216],[18365.566,19870.131],[17905.635,19740.137],[17448.109,19602.247],[16993.106,19456.483],[16540.743,19302.87],[16091.136,19141.441],[15644.399,18972.234],[15200.646,18795.294],[14759.986,18610.671],[14322.526,18418.421],[13888.369,18218.605],[13457.614,18011.288],[13030.355,17796.54],[12606.683,17574.436],[12186.682,17345.054],[11770.432,17108.474],[11358.007,16864.782],[10949.476,16614.063],[10544.899,16356.407],[10144.334,16091.901],[9747.831,15820.639],[9355.435,15542.71],[8967.183,15258.207],[8583.109,14967.221],[8203.238,14669.844],[7827.593,14366.164],[7456.187,14056.27],[7211.608,13845.754],[7090.032,13739.497]],
+   knots:[-39740.717,-39740.717,-39740.717,-38636.003,-38088.151,-37543.225,-37001.165,-36461.912,-35925.405,-35391.581,-34331.731,-33281.851,-32241.419,-31209.904,-30186.765,-29171.459,-28163.436,-27162.15,-26167.057,-25177.617,-24193.305,-23213.604,-22572.344,-22085.328,-21599.202,-21113.911,-20629.4,-20145.615,-19662.503,-19180.017,-18698.106,-18216.726,-17735.833,-17255.384,-16775.338,-16295.659,-15816.309,-15337.253,-14858.46,-14379.898,-13901.536,-13423.348,-12945.305,-12467.383,-11989.556,-11511.8,-11034.092,-10556.409,-10078.727,-9601.024,-9123.277,-8645.463,-8167.557,-7689.534,-7211.37,-6733.037,-6254.507,-5775.751,-5296.737,-4817.435,-4337.808,-3857.821,-3377.436,-2896.613,-2415.31,-1933.484,-1451.089,-968.076,-484.397,0,0,0]}];
 const ROD_R = 20, RAIL_R = 40, OFFSET = 400;
 const DEFAULTS = {seatH:450, wMin:450, wMax:700, hMin:600, hMax:2000, gap:100, wave:0.485};
 
-function deBoor(u){                       // point on the cubic guide curve
-  let k = 3; while (k < CV.length-1 && u >= KNOTS[k+1]) k++;
-  const d = [0,1,2,3].map(j => CV[j+k-3].slice());
-  for (let r=1;r<=3;r++) for (let j=3;j>=r;j--){
-    const i = j+k-3, a = (u-KNOTS[i])/(KNOTS[i+4-r]-KNOTS[i]);
-    d[j][0] = (1-a)*d[j-1][0] + a*d[j][0];
-    d[j][1] = (1-a)*d[j-1][1] + a*d[j][1];
-  }
-  return d[3];
-}
-
-// arc-length tables for the guide curve and its 400 mm offset
-const TABLE = (() => {
-  const M = 6000, U = KNOTS[KNOTS.length-1], t = [];
+// arc-length tables for a guide curve and its 400 mm offset
+function makeGuide({degree:n, cv, knots}){
+  const U = [knots[0], ...knots, knots[knots.length-1]], u0 = U[0], u1 = U[U.length-1];
+  const deBoor = u => {                   // point on the NURBS curve
+    let k = n; while (k < cv.length-1 && u >= U[k+1]) k++;
+    const d = Array.from({length:n+1}, (_,j) => cv[j+k-n].slice());
+    for (let r=1;r<=n;r++) for (let j=n;j>=r;j--){
+      const i = j+k-n, a = (u-U[i])/(U[i+n+1-r]-U[i]);
+      d[j][0] = (1-a)*d[j-1][0] + a*d[j][0];
+      d[j][1] = (1-a)*d[j-1][1] + a*d[j][1];
+    }
+    return d[n];
+  };
+  const M = 6000, e = (u1-u0)*1e-5, t = [];
   for (let i=0;i<=M;i++){
-    const u = U*i/M, p = deBoor(u);
-    const a = deBoor(Math.max(0,u-0.01)), b = deBoor(Math.min(U,u+0.01));
+    const u = u0 + (u1-u0)*i/M, p = deBoor(u);
+    const a = deBoor(Math.max(u0,u-e)), b = deBoor(Math.min(u1,u+e));
     const l = Math.hypot(b[0]-a[0], b[1]-a[1]), tx = (b[0]-a[0])/l, ty = (b[1]-a[1])/l;
     const off = [p[0]-ty*OFFSET, p[1]+tx*OFFSET];
     const q = t[i-1];
@@ -69,15 +73,15 @@ const TABLE = (() => {
       s:  q ? q.s  + Math.hypot(p[0]-q.p[0], p[1]-q.p[1]) : 0,
       so: q ? q.so + Math.hypot(off[0]-q.off[0], off[1]-q.off[1]) : 0});
   }
-  return t;
-})();
-const LENGTH = TABLE[TABLE.length-1].s;
+  return {table:t, length:t[M].s};
+}
+const GUIDES = CURVES.map(makeGuide);
 
-function atLength(key, frac){             // position at a fraction of the arc length
-  const target = frac*TABLE[TABLE.length-1][key];
-  let lo = 0, hi = TABLE.length-1;
-  while (hi-lo > 1){ const m = (lo+hi)>>1; if (TABLE[m][key] < target) lo = m; else hi = m; }
-  const a = TABLE[lo], b = TABLE[hi], f = (target-a[key])/((b[key]-a[key]) || 1);
+function atLength(t, key, frac){          // position at a fraction of the arc length
+  const target = frac*t[t.length-1][key];
+  let lo = 0, hi = t.length-1;
+  while (hi-lo > 1){ const m = (lo+hi)>>1; if (t[m][key] < target) lo = m; else hi = m; }
+  const a = t[lo], b = t[hi], f = (target-a[key])/((b[key]-a[key]) || 1);
   const mix = (x,y) => x + (y-x)*f;
   return {p:[mix(a.p[0],b.p[0]), mix(a.p[1],b.p[1])], tx:mix(a.tx,b.tx), ty:mix(a.ty,b.ty)};
 }
@@ -121,12 +125,12 @@ function spline(pts){
   };
 }
 
-function build(P, N, ph = 0){
+function build(P, N, ph, guide){
   const t = Array.from({length:N+1}, (_,i) => i/N);
   const W = remap(t.map(x => gWidth(x,ph)), P.wMin, P.wMax);
   const H = remap(t.map(x => gRise(x,P.wave)), P.hMin, P.hMax);
   return t.map((x,i) => {
-    const c = atLength('s', x), o = atLength('so', x), l = Math.hypot(o.tx,o.ty);
+    const c = atLength(guide.table, 's', x), o = atLength(guide.table, 'so', x), l = Math.hypot(o.tx,o.ty);
     const dx = o.ty/l, dy = -o.tx/l;        // T x Z : across the seat
     const g = gSwing(x,ph), k = (1-2*g)*W[i];
     const mid = [c.p[0], c.p[1], P.seatH], base = [c.p[0], c.p[1], 0];
@@ -161,10 +165,10 @@ function widestGap(B, seatH){
 }
 
 const MAX_N = 900;
-function countFor(P, ph = 0){             // fewest uprights that keep every gap within P.gap
-  let N = Math.ceil(LENGTH/(P.gap + 2*ROD_R)), g;
+function countFor(P, ph, guide){          // fewest uprights that keep every gap within P.gap
+  let N = Math.ceil(guide.length/(P.gap + 2*ROD_R)), g;
   for (let k=0;k<12;k++){
-    g = widestGap(build(P,N,ph), P.seatH);
+    g = widestGap(build(P,N,ph,guide), P.seatH);
     if (g <= P.gap || N >= MAX_N) break;
     N = Math.min(MAX_N, Math.max(N+1, Math.ceil(N*(g+2*ROD_R)/(P.gap+2*ROD_R))));
   }
@@ -184,13 +188,18 @@ const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0xe9e6e0);
-const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 500); camera.up.set(0,0,1);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 600); camera.up.set(0,0,1);
 const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8175, 2.2));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-10,20,30); scene.add(sun);
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(200,200), new THREE.MeshStandardMaterial({color:0xd8d3ca}));
-floor.position.set(20,6,-0.02); scene.add(floor);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(900,900), new THREE.MeshStandardMaterial({color:0xd8d3ca}));
+floor.position.set(25.7,14.4,-0.12); scene.add(floor);
 const world = new THREE.Group(); world.scale.setScalar(0.001); scene.add(world);
+
+// walkway: flat surface between the two curves, closed by a straight line at each end
+const outline = GUIDES.flatMap(g => g.table.filter((_,i) => i % 30 === 0).map(q => new THREE.Vector2(q.p[0], q.p[1])));
+world.add(new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(outline)),
+  new THREE.MeshStandardMaterial({color:0x9d9a94, roughness:0.95, side:THREE.DoubleSide})));
 
 const mat = (color, roughness, metalness=0) => new THREE.MeshStandardMaterial({color, roughness, metalness, side:THREE.DoubleSide});
 
@@ -220,11 +229,12 @@ function tube(v, at, path, r, ref){       // write one tube into array v startin
 
 const rodMat = mat(0x8f3b26, 0.4, 0.5), railMat = mat(0x6e2a1a, 0.3, 0.6);
 const seatMat = mat(0xb98a5e, 0.75), wallMat = mat(0xa9a49b, 0.9);
-let meshes = [], builtN = -1;
 const ROD_STEPS = 21, COLS = 9;
 const xRef = new THREE.Vector3(1,0.3,0).normalize(), zRef = new THREE.Vector3(0,0,1);
 
-function draw(P, N, ph){
+const railing = guide => {                // one side of the walkway, with its own meshes
+ let meshes = [], builtN = -1;
+ return (P, N, ph) => {
   if (N !== builtN){
     meshes.forEach(m => { world.remove(m); m.geometry.dispose(); });
     meshes = [grid((N+1)*ROD_STEPS, COLS, rodMat), grid(N+1, COLS, railMat), grid(N+1, 17, seatMat), grid(N+1, 2, wallMat)];
@@ -236,7 +246,7 @@ function draw(P, N, ph){
     meshes[0].geometry.setIndex(idx);
     builtN = N;
   }
-  const B = build(P, N, ph);
+  const B = build(P, N, ph, guide);
   const [rods, rail, seat, wall] = meshes.map(m => m.geometry.attributes.position.array);
   B.forEach((b,i) => {
     tube(rods, i*ROD_STEPS*COLS, Array.from({length:ROD_STEPS}, (_,k) => b.rod(k/(ROD_STEPS-1))), ROD_R, xRef);
@@ -245,7 +255,10 @@ function draw(P, N, ph){
   });
   tube(rail, 0, B.map(b => b.top), RAIL_R, zRef);
   meshes.forEach(m => { m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); });
-}
+ };
+};
+const sides = GUIDES.map(railing);
+const draw = (P, N, ph) => sides.forEach((side,i) => side(P, N[i], ph));
 
 // ---------- controls ----------
 const UI = [
@@ -258,7 +271,7 @@ const UI = [
   ['wave','Position of the high point',0,1,0.005,'%']
 ];
 const target = {...DEFAULTS}, shown = {...DEFAULTS};
-let N = 0, gapNow = 0, dirty = true, playing = false, clock0 = 0, pending = 0;
+let N = [], gapNow = 0, dirty = true, playing = false, clock0 = 0, pending = 0;
 const $ = id => document.getElementById(id);
 const fmt = (v,u) => u === '%' ? Math.round(v*100)+' % along' : v+' '+u;
 
@@ -270,10 +283,12 @@ function sync(){
 }
 function info(){
   const ok = gapNow <= target.gap + 0.5;
-  $('info').innerHTML = `Length: <b>${(LENGTH/1000).toFixed(1)} m</b><br>Uprights: <b>${N+1}</b><br>` +
+  $('info').innerHTML = `Railing lengths: <b>${GUIDES.map(g => (g.length/1000).toFixed(1)+' m').join(' and ')}</b><br>` +
+    `Uprights: <b>${N.reduce((a,n) => a+n+1, 0)}</b><br>` +
     `Widest gap: <b style="color:${ok?'#2c6e2f':'#b00020'}">${Math.round(gapNow)} mm</b>`;
 }
-function resize_count(){ const r = countFor(target); N = r.N; gapNow = r.gap; info(); dirty = true; }
+function setCounts(results){ N = results.map(r => r.N); gapNow = Math.max(...results.map(r => r.gap)); info(); }
+function resize_count(){ setCounts(GUIDES.map(g => countFor(target, 0, g))); dirty = true; }
 function stop(){ if (!playing) return; playing = false; $('play').textContent = '▶ Play wave'; $('play').classList.remove('on'); controls.autoRotate = false; }
 
 UI.forEach(([k]) => $(k).addEventListener('input', e => {
@@ -290,13 +305,9 @@ UI.forEach(([k]) => $(k).addEventListener('input', e => {
 $('play').onclick = () => {
   if (playing){ stop(); Object.assign(target, shown, {wave:+shown.wave.toFixed(3)}); sync(); resize_count(); return; }
   playing = true; clock0 = performance.now();
-  // one upright count that satisfies the gap through the whole animation
-  let best = 0, g = 0;
-  for (let i=0;i<24;i++){
-    const r = countFor(...frameAt(i/24*CYCLE));
-    if (r.N > best){ best = r.N; g = r.gap; }
-  }
-  N = best; gapNow = g; info();
+  // one upright count per side that satisfies the gap through the whole animation
+  setCounts(GUIDES.map(guide => Array.from({length:24}, (_,i) => countFor(...frameAt(i/24*CYCLE), guide))
+    .reduce((best,r) => r.N > best.N ? r : best)));
   clock0 = performance.now();
   $('play').textContent = '❚❚ Pause'; controls.autoRotate = true; controls.autoRotateSpeed = 0.5;
 };
@@ -311,11 +322,11 @@ $('reset').onclick = () => { stop(); Object.assign(target, DEFAULTS); sync(); re
 $('toggle').onclick = () => $('panel').classList.toggle('closed');
 
 function view(close){
-  if (close){ camera.position.set(-4.5,5.5,3.6); controls.target.set(2.8,1.2,0.8); }
+  if (close){ camera.position.set(0,9.5,4.5); controls.target.set(17,12.5,0.5); }
   else {
-    const far = Math.max(1.18, 1.9/camera.aspect);
-    controls.target.set(20,6,0.5);
-    camera.position.set(20-16*far, 6+28*far, 0.5+19*far);
+    const far = Math.max(1.1, (innerWidth > 640 ? 1.9 : 1.15)/camera.aspect);
+    controls.target.set(25.7,14,0);
+    camera.position.set(25.7-22*far, 14-21*far, 27*far);
   }
 }
 $('overview').onclick = () => view(false);
@@ -323,8 +334,9 @@ $('close').onclick = () => view(true);
 
 addEventListener('resize', resize);
 function resize(){ renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth/innerHeight;
-  // on wide screens, shift the picture right so the panel does not cover it
-  if (innerWidth > 640) camera.setViewOffset(innerWidth, innerHeight, -140, 0, innerWidth, innerHeight); else camera.clearViewOffset();
+  // shift the picture away from the panel: right on wide screens, up on phones
+  if (innerWidth > 640) camera.setViewOffset(innerWidth, innerHeight, -140, 0, innerWidth, innerHeight);
+  else camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight*0.23, innerWidth, innerHeight);
   camera.updateProjectionMatrix(); }
 
 resize(); sync(); resize_count(); view(false);
